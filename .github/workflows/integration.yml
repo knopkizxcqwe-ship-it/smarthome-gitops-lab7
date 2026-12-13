@@ -1,0 +1,84 @@
+name: Verify Lab 7 on kind
+on:
+  push:
+    branches: [lab07-check]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      BASELINE: f0c3772861c3ed9a6f0d506572ff925f5a917876
+      KUBECONFIG: /home/runner/.kube/config
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_wrapper: false
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.34.0
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: gitops-lab
+          config: verification/kind.yaml
+          version: v0.31.0
+      - name: Record versions and OpenTofu plans
+        working-directory: verification
+        run: |
+          mkdir -p logs
+          {
+            date -u --iso-8601=seconds
+            uname -srm
+            docker version --format 'Docker Engine {{.Server.Version}}'
+            kind version
+            kubectl version -o yaml
+            tofu version
+            echo 'Argo CD: v3.6.6'
+          } | tee logs/versions.txt
+          tofu -chdir=terraform init -input=false
+          tofu -chdir=terraform validate
+          tofu -chdir=terraform plan -no-color -input=false | tee terraform/plan.txt
+          tofu -chdir=terraform apply -auto-approve -input=false -no-color
+          tofu -chdir=terraform plan -no-color -input=false -detailed-exitcode | tee terraform/plan2.txt
+          kubectl -n gitops14 patch configmap readings-config --type merge -p '{"data":{"REPLICAS":"3"}}'
+          code=0
+          tofu -chdir=terraform plan -no-color -input=false -detailed-exitcode >terraform/drift.txt || code=$?
+          cat terraform/drift.txt
+          test "$code" -eq 2
+          tofu -chdir=terraform apply -auto-approve -input=false -no-color
+          tofu -chdir=terraform plan -no-color -input=false -detailed-exitcode | tee terraform/drift-fixed.txt
+          kubectl -n gitops14 get configmap readings-config -o yaml | tee logs/configmap.txt
+
+      - name: Install Argo CD and sync the demo and baseline
+        working-directory: verification
+        run: |
+          kubectl apply -f argocd/namespace.yaml
+          kubectl -n argocd apply --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.6/manifests/install.yaml
+          kubectl -n argocd rollout status deployment/argocd-server --timeout=300s
+          kubectl -n argocd rollout status deployment/argocd-repo-server --timeout=300s
+          kubectl -n argocd rollout status statefulset/argocd-application-controller --timeout=300s
+          bash verify.sh bootstrap
+
+      - name: Publish baseline evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab7-baseline
+          path: |
+            verification/terraform/*.txt
+            verification/logs/*.txt
+
+      - name: Verify the new release, self-heal, and Git revert
+        working-directory: verification
+        run: bash verify.sh observe-changes
+
+      - name: Save actual verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab7-evidence
+          if-no-files-found: warn
+          path: |
+            verification/terraform/*.txt
+            verification/logs/*.txt
