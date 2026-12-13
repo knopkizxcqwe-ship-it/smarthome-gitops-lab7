@@ -30,7 +30,7 @@ spec:
         runAsNonRoot: true
       containers:
         - name: readings
-          image: ghcr.io/knopkizxcqwe-ship-it/readings:intentional-missing-lab7
+          image: ghcr.io/knopkizxcqwe-ship-it/readings:6a7663ba4f0fcd891ac74bca97c9a499c030414e
           ports:
             - name: http
               containerPort: 8094
