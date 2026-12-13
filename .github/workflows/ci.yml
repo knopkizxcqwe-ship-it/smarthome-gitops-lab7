@@ -1,0 +1,82 @@
+name: Build and publish readings
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: readings-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/knopkizxcqwe-ship-it/readings
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test HTTP service
+        run: python -m unittest discover -s app -v
+
+      - name: Sign in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push SHA-tagged image
+        env:
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          docker build --build-arg "APP_VERSION=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$SOURCE_URL" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$IMAGE:$GITHUB_SHA" app
+          docker push "$IMAGE:$GITHUB_SHA"
+
+      - name: Commit image tag for Argo CD
+        run: |
+          git fetch origin main
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- app .github/workflows/ci.yml; then
+            echo "A newer application or workflow change is already on main; leave deployment to that run."
+            exit 0
+          fi
+          git switch --detach origin/main
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path("infra/deployment.yaml")
+          image = os.environ["IMAGE"]
+          desired = image + ":" + os.environ["GITHUB_SHA"]
+          text = path.read_text()
+          pattern = rf"^(\s*image:\s*){re.escape(image)}:[^\s#]+(?=\s*$)"
+          updated, count = re.subn(pattern, lambda match: match[1] + desired, text, flags=re.MULTILINE)
+          if count != 1:
+              raise SystemExit(f"Expected exactly one readings image in {path}, got {count}")
+          path.write_text(updated)
+          PY
+          if git diff --quiet -- infra/deployment.yaml; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- infra/deployment.yaml
+          git commit -m "Deploy readings image $GITHUB_SHA"
+          git push origin HEAD:main
