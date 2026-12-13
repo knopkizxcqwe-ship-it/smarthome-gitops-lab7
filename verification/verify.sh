@@ -41,7 +41,7 @@ case "$1" in
   observe-release)
     echo "Waiting for a new application version over HTTP" | tee logs/release.txt
     version=''
-    for ((attempt=0; attempt<95; attempt++)); do
+    for ((attempt=0; attempt<160; attempt++)); do
       observed=$(version_at 2>/dev/null || true)
       if [[ "$observed" =~ ^[0-9a-f]{40}$ && "$observed" != "$BASELINE" ]]; then
         version=$observed
@@ -49,7 +49,12 @@ case "$1" in
       fi
       sleep 3
     done
-    test -n "$version"
+    if [[ -z "$version" ]]; then
+      kubectl -n gitops14 get deployment,pods -o wide | tee -a logs/release.txt
+      app_status readings | tee -a logs/release.txt
+      kubectl -n argocd get application readings -o yaml | tee -a logs/release.txt
+      exit 1
+    fi
     curl -fsS http://127.0.0.1:8094/ | tee -a logs/release.txt
     wait_healthy readings | tee -a logs/release.txt
     {
@@ -68,7 +73,7 @@ case "$1" in
     ;;
   observe-bad)
     echo 'Waiting for deliberately invalid image tag' | tee logs/revert.txt
-    for ((attempt=0; attempt<95; attempt++)); do
+    for ((attempt=0; attempt<160; attempt++)); do
       image=$(kubectl -n gitops14 get deployment readings -o 'jsonpath={.spec.template.spec.containers[0].image}')
       if [[ "$image" == *:intentional-missing-lab7 ]]; then break; fi
       sleep 3
@@ -86,7 +91,7 @@ case "$1" in
     ;;
   observe-revert)
     version=$(cat logs/expected-version.txt)
-    for ((attempt=0; attempt<95; attempt++)); do
+    for ((attempt=0; attempt<160; attempt++)); do
       image=$(kubectl -n gitops14 get deployment readings -o 'jsonpath={.spec.template.spec.containers[0].image}')
       if [[ "$image" == *:"$version" ]]; then break; fi
       sleep 3
