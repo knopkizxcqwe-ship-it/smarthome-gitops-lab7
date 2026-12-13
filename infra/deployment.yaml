@@ -30,7 +30,7 @@ spec:
         runAsNonRoot: true
       containers:
         - name: readings
-          image: ghcr.io/knopkizxcqwe-ship-it/readings:bootstrap
+          image: ghcr.io/knopkizxcqwe-ship-it/readings:f0c3772861c3ed9a6f0d506572ff925f5a917876
           ports:
             - name: http
               containerPort: 8094
