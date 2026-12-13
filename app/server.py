@@ -4,7 +4,7 @@ import signal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = os.getenv("APP_VERSION", "0.1.0")
-MESSAGE = "readings-ready"
+MESSAGE = "readings-gitops-release"
 THRESHOLD = int(os.getenv("ALERT_THRESHOLD_C", "90"))
 
 
