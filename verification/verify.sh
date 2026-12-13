@@ -38,7 +38,7 @@ case "$1" in
     test "$(version_at)" = "$BASELINE"
     curl -fsS http://127.0.0.1:8094/ | tee -a logs/baseline.txt
     ;;
-  observe-changes)
+  observe-release)
     echo "Waiting for a new application version over HTTP" | tee logs/release.txt
     version=''
     for ((attempt=0; attempt<95; attempt++)); do
@@ -64,6 +64,9 @@ case "$1" in
       kubectl -n gitops14 rollout status deployment/readings --timeout=180s
       wait_healthy readings
     } | tee logs/self-heal.txt
+    printf '%s\n' "$version" > logs/expected-version.txt
+    ;;
+  observe-bad)
     echo 'Waiting for deliberately invalid image tag' | tee logs/revert.txt
     for ((attempt=0; attempt<95; attempt++)); do
       image=$(kubectl -n gitops14 get deployment readings -o 'jsonpath={.spec.template.spec.containers[0].image}')
@@ -79,5 +82,18 @@ case "$1" in
     done
     grep -Eq 'ImagePullBackOff|ErrImagePull' <<<"$pods"
     printf '%s\n' "$pods" | tee -a logs/revert.txt
+    app_status readings | tee -a logs/revert.txt
+    ;;
+  observe-revert)
+    version=$(cat logs/expected-version.txt)
+    for ((attempt=0; attempt<95; attempt++)); do
+      image=$(kubectl -n gitops14 get deployment readings -o 'jsonpath={.spec.template.spec.containers[0].image}')
+      if [[ "$image" == *:"$version" ]]; then break; fi
+      sleep 3
+    done
+    test "${image##*:}" = "$version"
+    wait_healthy readings | tee -a logs/revert.txt
+    test "$(version_at)" = "$version"
+    curl -fsS http://127.0.0.1:8094/ | tee -a logs/revert.txt
     ;;
 esac

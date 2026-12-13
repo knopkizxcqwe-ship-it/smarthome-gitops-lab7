@@ -69,9 +69,29 @@ jobs:
             verification/terraform/*.txt
             verification/logs/*.txt
 
-      - name: Verify the new release, self-heal, and Git revert
+      - name: Verify the new release and self-heal
         working-directory: verification
-        run: bash verify.sh observe-changes
+        run: bash verify.sh observe-release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab7-release-verified
+          path: |
+            verification/logs/release.txt
+            verification/logs/self-heal.txt
+
+      - name: Observe the deliberately bad image
+        working-directory: verification
+        run: bash verify.sh observe-bad
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab7-bad-observed
+          path: verification/logs/revert.txt
+
+      - name: Verify the Git revert
+        working-directory: verification
+        run: bash verify.sh observe-revert
 
       - name: Save actual verification evidence
         if: always()
